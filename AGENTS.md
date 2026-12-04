@@ -14,7 +14,7 @@ Reusable Rust session discovery, lifecycle observation, and acknowledged transcr
 - Behavioral tests and doctests: `just test`.
 - Format this package: `just fmt`.
 - Format check and strict Clippy: `just lint`.
-- At least 90% line coverage: `just coverage`.
+- Existing line coverage gate: `just coverage`. For executable behavior changes, add or update meaningful behavioral tests and apply the coverage scope and metrics in the `programming` skill.
 - All checks: `just check`.
 
 ## Contracts
