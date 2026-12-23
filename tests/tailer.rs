@@ -126,7 +126,9 @@ fn native_watch_churn_worker() {
             fs::write(&writer_path, b"event").unwrap();
         }
     });
-    for index in 0..3000 {
+    // FSEvents rebuilds its stream for every watch, so each iteration costs far more there.
+    let iterations = if cfg!(target_os = "macos") { 500 } else { 3000 };
+    for index in 0..iterations {
         let other_dir = dir.path().join(index.to_string());
         fs::create_dir(&other_dir).unwrap();
         let subscription = registry.subscribe(other_dir.join("session")).unwrap();
@@ -297,6 +299,26 @@ async fn native_watches_multiplex_paths_and_cleanup_on_stop() {
     assert_eq!(registry.subscriber_count(), 0);
     registry.close();
     assert!(registry.subscribe(&a).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn changes_under_a_symlinked_directory_wake_the_subscriber() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    let link = dir.path().join("link");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let registry = WatcherRegistry::new().unwrap();
+    let mut subscription = registry.subscribe(link.join("session")).unwrap();
+    fs::write(real.join("session"), "created\n").unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), subscription.changed())
+            .await
+            .unwrap()
+    );
+    drop(subscription);
+    assert_eq!(registry.watched_dir_count(), 0);
 }
 
 #[tokio::test]

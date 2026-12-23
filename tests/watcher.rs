@@ -143,15 +143,17 @@ async fn every_transcript_harness_streams_lifecycle_and_persists_cursors() {
         Harness::Agy,
     ] {
         let temp = tempfile::tempdir().unwrap();
+        // Discovery reports real paths; the macOS temp directory is behind a symlink.
+        let root = temp.path().canonicalize().unwrap();
         let active = Arc::new(AtomicBool::new(true));
-        let cfg = config(temp.path(), harness, active.clone());
+        let cfg = config(&root, harness, active.clone());
         let path = fixture(&cfg, harness);
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let (token, worker) = start(cfg.clone(), collect(sender, true));
         let started = event(&mut receiver, "run_started").await;
         assert_eq!(started.session_id, "session");
         assert_eq!(started.pid, 42);
-        assert_eq!(started.parsed.cwd, temp.path().to_str().unwrap());
+        assert_eq!(started.parsed.cwd, root.to_str().unwrap());
         if harness == Harness::ClaudeCode {
             assert_eq!(started.parsed.data.title.as_deref(), Some("Task"));
         }

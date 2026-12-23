@@ -156,7 +156,8 @@ fn snapshots_share_process_capture_keep_harness_errors_and_refresh_codex_state()
 #[test]
 fn agy_uses_summary_state_local_child_links_and_the_full_native_transcript() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    // Discovery reports real paths; the macOS temp directory is behind a symlink.
+    let root = &dir.path().canonicalize().unwrap();
     let brain = root.join("brain");
     let parent = brain.join("parent/.system_generated");
     let child = brain.join("child/.system_generated");
@@ -178,7 +179,7 @@ fn agy_uses_summary_state_local_child_links_and_the_full_native_transcript() {
         "INSERT INTO conversation_summaries VALUES ('parent','Work',?1,'done','',?2,1,0), ('child','Child','[]','WAITING','missing',?2,0,0)",
         rusqlite::params![json!([root]).to_string(), WORKING_TEXT],
     ).unwrap();
-    let cwd = root.to_owned();
+    let cwd = root.clone();
     let config = Config {
         harnesses: vec![Harness::Agy],
         agy_sessions_dir: brain,

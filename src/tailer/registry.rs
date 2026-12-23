@@ -66,8 +66,16 @@ impl Drop for Subscription {
         }
     }
 }
+/// macOS reports events under the real directory, so resolve a symlinked parent. The file
+/// itself may not exist yet.
 fn absolute(path: &Path) -> io::Result<PathBuf> {
-    std::path::absolute(path).map(|p| p.components().collect())
+    let path: PathBuf = std::path::absolute(path)?.components().collect();
+    Ok(
+        match (path.parent().map(Path::canonicalize), path.file_name()) {
+            (Some(Ok(parent)), Some(name)) => parent.join(name),
+            _ => path,
+        },
+    )
 }
 
 impl WatcherRegistry {
