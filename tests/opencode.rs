@@ -47,6 +47,7 @@ fn base() -> Event {
         session_id: "s".into(),
         subagent_id: None,
         pid: 5,
+        source: None,
     }
 }
 fn snapshot(message: OpencodeMessage, parts: Vec<OpencodePart>) -> OpencodeSessionSnapshot {

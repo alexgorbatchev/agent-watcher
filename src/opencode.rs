@@ -1,5 +1,6 @@
 //! Read-only transactional database streaming with revision checkpoints.
 use crate::{
+    EventSource,
     checkpoint::CheckpointStore,
     watcher::{Event, Handler},
 };
@@ -248,6 +249,10 @@ impl OpencodeReader {
                 };
                 let mut event = session.clone();
                 event.parsed = parsed.parsed;
+                event.source = Some(EventSource {
+                    id: parsed.key,
+                    revision: Some(fingerprint),
+                });
                 if let Err(error) =
                     handler(cancel, event, Some(reservation.acknowledgement.clone())).await
                 {

@@ -23,6 +23,8 @@ pub struct Line {
     pub bytes: Vec<u8>,
     pub offset: u64,
     pub generation: u64,
+    /// Already committed before this tailer started; supplied only to rebuild parser state.
+    pub replay: bool,
     pub acknowledgement: Acknowledgement,
 }
 #[derive(Default)]
@@ -35,6 +37,7 @@ struct Position {
     size: u64,
     identity: FileIdentity,
     initialized: bool,
+    context_pending: bool,
 }
 pub struct Tailer {
     path: PathBuf,
@@ -45,6 +48,7 @@ pub struct Tailer {
     read_lock: tokio::sync::Mutex<()>,
     stop: CancellationToken,
     start_at_end: bool,
+    replay_context: bool,
     poll_interval: Duration,
 }
 impl Tailer {
@@ -63,12 +67,19 @@ impl Tailer {
             read_lock: tokio::sync::Mutex::new(()),
             stop: CancellationToken::new(),
             start_at_end: false,
+            replay_context: false,
             poll_interval: Duration::from_secs(10),
         })
     }
     /// On the initial read, skip an existing file if it has no saved cursor.
     pub fn with_start_at_end(mut self, enabled: bool) -> Self {
         self.start_at_end = enabled;
+        self
+    }
+    /// When resuming past the start of a file, first supply the skipped lines marked as
+    /// `replay`. Stateful parsers need them to interpret the lines that follow.
+    pub fn with_context_replay(mut self, enabled: bool) -> Self {
+        self.replay_context = enabled;
         self
     }
     /// Change the fallback interval for missed filesystem notifications.
@@ -130,7 +141,15 @@ impl Tailer {
         Fut: Future<Output = io::Result<()>>,
     {
         let _read = tokio::select! {biased;_=cancel.cancelled()=>return Ok(()),lock=self.read_lock.lock()=>lock};
-        let (file, mut offset) = self.open_at_offset().await?;
+        let (mut file, mut offset) = self.open_at_offset().await?;
+        let mut boundary = 0;
+        if self.position.lock().unwrap().context_pending {
+            boundary = offset;
+            offset = 0;
+            file.seek(io::SeekFrom::Start(0)).await?;
+            // An interrupted replay restarts from a clean parser.
+            self.position.lock().unwrap().generation += 1;
+        }
         let mut reader = BufReader::with_capacity(64 * 1024, file);
         loop {
             let mut bytes = Vec::new();
@@ -144,20 +163,42 @@ impl Tailer {
             while matches!(bytes.last(), Some(b'\n' | b'\r')) {
                 bytes.pop();
             }
-            let (generation, acknowledgement) = self.checkpoint(offset);
+            let replay = offset <= boundary;
+            let (generation, acknowledgement) = if replay {
+                let generation = self.position.lock().unwrap().generation;
+                (generation, Acknowledgement::new(|| Ok(())))
+            } else {
+                let mut position = self.position.lock().unwrap();
+                if position.context_pending {
+                    position.context_pending = false;
+                    // A start-at-end offset can fall inside a line; retry that line whole.
+                    position.offset = offset - length as u64;
+                }
+                drop(position);
+                self.checkpoint(offset)
+            };
             if !bytes.is_empty() {
                 handler(Line {
                     bytes,
                     offset,
                     generation,
+                    replay,
                     acknowledgement: acknowledgement.clone(),
                 })
                 .await?;
+            }
+            if replay {
+                continue;
             }
             self.position.lock().unwrap().offset = offset;
             if self.mode == DeliveryMode::Automatic {
                 acknowledgement.acknowledge()?;
             }
+        }
+        let mut position = self.position.lock().unwrap();
+        if position.context_pending {
+            position.context_pending = false;
+            position.offset = offset;
         }
         Ok(())
     }
@@ -187,6 +228,7 @@ impl Tailer {
                 p.generation += 1;
                 p.offset = 0;
                 p.committed = 0;
+                p.context_pending = false;
                 // Load persisted progress only once. Reset generations never resurrect old offsets.
                 if first {
                     match self.store.get(&key) {
@@ -200,6 +242,7 @@ impl Tailer {
                         }
                         _ => {}
                     }
+                    p.context_pending = self.replay_context && p.offset > 0;
                 }
             }
             p.initialized = true;

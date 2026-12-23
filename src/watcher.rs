@@ -1,6 +1,6 @@
 //! Lifecycle runtime. Every spawned transcript worker is joined at shutdown.
 use crate::{
-    Acknowledgement, SessionSnapshot,
+    Acknowledgement, EventSource, SessionSnapshot,
     checkpoint::CheckpointStore,
     discovery::Discovery,
     opencode::OpencodeReader,
@@ -78,6 +78,9 @@ pub struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subagent_id: Option<String>,
     pub pid: i32,
+    /// Lifecycle events come from observation rather than a native record and have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<EventSource>,
 }
 pub type HandlerFuture<'a> = Pin<Box<dyn Future<Output = io::Result<()>> + Send + 'a>>;
 pub type SessionFilter = Arc<dyn Fn(&SessionSnapshot) -> bool + Send + Sync>;
@@ -254,6 +257,7 @@ pub async fn run(cancel: &CancellationToken, mut cfg: Config, handler: Handler) 
                     session_id: tracked.session_id,
                     subagent_id: None,
                     pid: tracked.pid,
+                    source: None,
                 },
                 active: true,
                 snapshot,
@@ -339,7 +343,11 @@ impl Runner {
             self.registry.clone(),
             DeliveryMode::Explicit,
         ) {
-            Ok(tailer) => Arc::new(tailer.with_start_at_end(skip_history)),
+            Ok(tailer) => Arc::new(
+                tailer
+                    .with_start_at_end(skip_history)
+                    .with_context_replay(true),
+            ),
             Err(error) => {
                 tracing::warn!(action="tailer_attach_failed",%error);
                 return None;

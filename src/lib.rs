@@ -6,11 +6,13 @@ pub mod opencode;
 mod persistence;
 pub mod scanner;
 pub mod snapshot;
+mod source;
 pub mod tailer;
 pub mod transcript;
 pub mod watcher;
 
 pub use snapshot::{SessionSnapshot, SnapshotError, SnapshotResult, Snapshotter, snapshot};
+pub use source::EventSource;
 pub use watcher::{Config, Event, Handler, HandlerFuture, Harness, SessionFilter, run};
 
 use std::{io, sync::Arc};

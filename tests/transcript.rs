@@ -21,6 +21,7 @@ fn base(harness: Harness) -> Event {
         session_id: "session".into(),
         subagent_id: Some("child".into()),
         pid: 12,
+        source: None,
     }
 }
 fn line(bytes: &str, offset: u64, generation: u64, count: Arc<AtomicUsize>) -> Line {
@@ -28,6 +29,7 @@ fn line(bytes: &str, offset: u64, generation: u64, count: Arc<AtomicUsize>) -> L
         bytes: bytes.as_bytes().into(),
         offset,
         generation,
+        replay: false,
         acknowledgement: Acknowledgement::new(move || {
             count.fetch_add(1, Ordering::SeqCst);
             Ok(())

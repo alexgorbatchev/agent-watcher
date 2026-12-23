@@ -166,6 +166,7 @@ impl Discovery {
                         session_id: snapshot.session_id.clone(),
                         subagent_id,
                         pid: descriptor.pid,
+                        source: None,
                     },
                     active: descriptor.is_active,
                     snapshot,

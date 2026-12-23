@@ -20,8 +20,9 @@
 1. `run` observes until cancellation. Handlers for different transcripts can execute concurrently and must honor their cancellation token. Normal cancellation returns `Ok(())`; a token cancelled before initialization returns `Interrupted` without accessing storage.
 2. Discovery and database polling default to two seconds. Filesystem notifications follow JSONL appends, with a ten-second polling fallback. Harness storage is read-only; only observer checkpoint and session-state files are written. The library sends no network requests and performs no work at import time.
 3. Only the last event from a transcript line carries an acknowledgement, which confirms the entire line. Byte checkpoints advance through a contiguous acknowledged prefix. Database events carry individual revision acknowledgements; lifecycle events have none. OpenCode completion usage requires a completion marker and is emitted once per acknowledged assistant message.
-4. A handler error preserves pending transcript parsing state or rejects the database reservation for retry. Accepted, unacknowledged events remain pending during the run. After restart, transcripts replay when their session is active again; pending final OpenCode activity drains before the session's exit event. Crashes before a checkpoint flush can cause duplicate delivery. File replacement and truncation start a new generation; callbacks from previous generations cannot commit offsets into rewritten content.
-5. Byte and database checkpoints flush every two seconds and during shutdown; session state saves after discovery and at shutdown. Initial storage errors return to the caller; runtime read, handler, and persistence errors emit structured tracing diagnostics and retain retriable progress. Shutdown persistence failures remain diagnostics, so a successful return does not prove every acknowledgement reached disk. Each simultaneous observer requires separate state paths because files have no inter-process locking.
+4. Transcript and database events carry a `source` identity that stays the same across restarts, machines, and copies of a session. It is unique within one harness, session, and subagent. Claude Code, Pi, and paginated Codex records use their native record ID; other transcript records use their end position and a content hash. OpenCode events also carry a `revision` that changes when their stored message or part is edited. Lifecycle events have no source. Identities can change when an `agent-parser` upgrade changes which events a record produces.
+5. A handler error preserves pending transcript parsing state or rejects the database reservation for retry. Accepted, unacknowledged events remain pending during the run. A resumed transcript is first read from its start to restore parser state, without redelivering acknowledged lines. After restart, transcripts replay when their session is active again; pending final OpenCode activity drains before the session's exit event. Crashes before a checkpoint flush can cause duplicate delivery. File replacement and truncation start a new generation; callbacks from previous generations cannot commit offsets into rewritten content.
+6. Byte and database checkpoints flush every two seconds and during shutdown; session state saves after discovery and at shutdown. Initial storage errors return to the caller; runtime read, handler, and persistence errors emit structured tracing diagnostics and retain retriable progress. Shutdown persistence failures remain diagnostics, so a successful return does not prove every acknowledgement reached disk. Each simultaneous observer requires separate state paths because files have no inter-process locking.
 
 # Prerequisites
 
@@ -108,6 +109,7 @@ The data directory is `$XDG_DATA_HOME` or `~/.local/share`. The ai-registry path
 | `snapshot(&CancellationToken, Config)` | List live sessions, sorted by harness and session ID, alongside any discovery errors. |
 | `Snapshotter::new(Config)` | Reuse discovery caches across live snapshots. |
 | `Event` | Flatten `agent-parser` activity fields into serialized events with harness and session identity. |
+| `EventSource` | Identify the native record behind an event, for deduplicating replays and copies. |
 | `Acknowledgement::acknowledge()` | Confirm delivery; cloned callbacks share checkpoint state. |
 | `scanner` | Access native process snapshots, harness discovery, timestamp extraction, and persisted session tracking. |
 | `tailer` | Access byte cursors, filesystem subscriptions, and explicit or automatic line acknowledgement. |
@@ -125,7 +127,7 @@ OpenCode emits the shared `turn_start`, `agent_message`, and `tool_call` event n
 
 Session lifecycle state is a JSON array of tracked sessions, ordered by harness and session ID. Those two fields form the identity: equal session IDs in different harnesses remain separate across restarts and exits. Duplicate identities are rejected. The Rust session-state format is independent of the Go tracker's map format.
 
-Native watch registration and removal release subscription state before waiting for the notifier thread, so incoming file events can finish while watches change.
+Watched paths resolve symlinked directories, because macOS reports file changes under the real path. Native watch registration and removal release subscription state before waiting for the notifier thread, so incoming file events can finish while watches change.
 
 # License
 
