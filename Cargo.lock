@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-parser"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/agent-parser.git?rev=50edb2ec3d5249572f953fd91c787cbe82e7eca5#50edb2ec3d5249572f953fd91c787cbe82e7eca5"
+source = "git+https://github.com/alexgorbatchev/agent-parser.git?rev=6244c36391f18a6275320ac6f0fe3b600ea848ae#6244c36391f18a6275320ac6f0fe3b600ea848ae"
 dependencies = [
  "base64",
  "chrono",
