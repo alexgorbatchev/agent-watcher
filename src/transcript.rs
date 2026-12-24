@@ -107,6 +107,7 @@ impl TranscriptReader {
                         event.source = Some(EventSource {
                             id: format!("{record}:{}:{index}", parsed.event_type),
                             revision: None,
+                            updated_at: None,
                         });
                         *index += 1;
                         event.parsed = parsed;

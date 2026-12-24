@@ -27,6 +27,7 @@ fn message(raw: &str) -> OpencodeMessage {
         id: "m".into(),
         session_id: "s".into(),
         time_created: 110,
+        time_updated: None,
         data: parse_opencode_message_data(raw).unwrap(),
     }
 }
@@ -36,6 +37,7 @@ fn part(id: &str, raw: &str, time: i64) -> OpencodePart {
         message_id: "m".into(),
         session_id: "s".into(),
         time_created: time,
+        time_updated: None,
         data: parse_opencode_part_data(raw).unwrap(),
     }
 }
@@ -437,5 +439,35 @@ async fn cancellation_interrupts_and_joins_a_running_sqlite_read() {
                 .get::<_, String>(0))
             .unwrap(),
         "after cancellation"
+    );
+}
+
+#[test]
+fn events_carry_the_latest_update_time_of_the_rows_they_are_built_from() {
+    let updated = |mut part: OpencodePart, at| {
+        part.time_updated = Some(at);
+        part
+    };
+    let parts = [
+        updated(part("a", r#"{"type":"text","text":"one"}"#, 120), 300),
+        updated(part("b", r#"{"type":"text","text":"two"}"#, 130), 200),
+    ];
+    let mut prompt = message(r#"{"role":"user"}"#);
+    prompt.time_updated = Some(250);
+    let events = opencode_message_events(&session(), &prompt, &parts);
+    assert_eq!(events[0].updated_at, Some(300));
+    let mut reply = message(r#"{"role":"assistant","finish":"stop","time":{"completed":150}}"#);
+    reply.time_updated = Some(250);
+    let times: Vec<_> = opencode_message_events(&session(), &reply, &parts)
+        .into_iter()
+        .map(|event| (event.key, event.updated_at))
+        .collect();
+    assert_eq!(
+        times,
+        [
+            ("part:a:text".into(), Some(300)),
+            ("part:b:text".into(), Some(200)),
+            ("message:m:turn_end".into(), Some(300)),
+        ]
     );
 }

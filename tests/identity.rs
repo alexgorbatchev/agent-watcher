@@ -315,7 +315,7 @@ async fn an_interrupted_context_replay_restarts_without_corrupting_parser_state(
 #[tokio::test]
 async fn an_edited_opencode_part_keeps_its_identity_and_changes_revision() {
     use agent_parser::{OpencodeMessage, OpencodePart, OpencodeSession, OpencodeSessionSnapshot};
-    let snapshot = |text: &str| OpencodeSessionSnapshot {
+    let snapshot = |text: &str, updated: i64| OpencodeSessionSnapshot {
         session: OpencodeSession {
             id: "s".into(),
             ..Default::default()
@@ -324,6 +324,7 @@ async fn an_edited_opencode_part_keeps_its_identity_and_changes_revision() {
             id: "m".into(),
             session_id: "s".into(),
             time_created: 1,
+            time_updated: None,
             data: parse_opencode_message_data(r#"{"role":"assistant"}"#).unwrap(),
         }],
         parts: ["p1", "p2"]
@@ -332,6 +333,7 @@ async fn an_edited_opencode_part_keeps_its_identity_and_changes_revision() {
                 message_id: "m".into(),
                 session_id: "s".into(),
                 time_created: 2,
+                time_updated: Some(updated),
                 data: parse_opencode_part_data(&format!(r#"{{"type":"text","text":"{text}"}}"#))
                     .unwrap(),
             })
@@ -343,12 +345,12 @@ async fn an_edited_opencode_part_keeps_its_identity_and_changes_revision() {
         let store = Arc::new(CheckpointStore::open(dir.path().join("revisions")).unwrap());
         let reader = OpencodeReader::new(dir.path().join("unused"), store);
         let (handler, events) = collector();
-        for text in ["draft", "final"] {
+        for (text, updated) in [("draft", 5), ("final", 9)] {
             reader
                 .deliver_snapshot(
                     &CancellationToken::new(),
                     &session(Harness::Opencode),
-                    snapshot(text),
+                    snapshot(text, updated),
                     &handler,
                 )
                 .await
@@ -366,6 +368,10 @@ async fn an_edited_opencode_part_keeps_its_identity_and_changes_revision() {
     assert_ne!(sources[0].id, sources[1].id);
     assert_eq!(sources[0].id, sources[2].id);
     assert_ne!(sources[0].revision, sources[2].revision);
+    assert_eq!(
+        (sources[0].updated_at, sources[2].updated_at),
+        (Some(5), Some(9))
+    );
     let wire = serde_json::to_value(&observers[0][0]).unwrap();
     assert_eq!(wire["source"]["id"], sources[0].id);
     assert_eq!(

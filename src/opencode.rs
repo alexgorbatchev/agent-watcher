@@ -22,6 +22,8 @@ pub struct DatabaseEvent {
     pub parsed: ParsedEvent,
     pub key: String,
     pub immutable: bool,
+    /// When the rows behind this event last changed.
+    pub updated_at: Option<i64>,
 }
 
 // These names are part of the persisted revision identity. Keep the spelling
@@ -53,19 +55,30 @@ pub fn opencode_message_events(
     parts: &[OpencodePart],
 ) -> Vec<DatabaseEvent> {
     let mut events = Vec::new();
-    let mut append = |key: String, immutable, parsed: ParsedEvent| {
+    let mut append = |key: String, immutable, updated_at, parsed: ParsedEvent| {
         if parsed.event_type != "run_started" {
             let kind = previous_checkpoint_type(&parsed.event_type).unwrap_or(&parsed.event_type);
             events.push(DatabaseEvent {
                 key: format!("{key}:{kind}"),
                 immutable,
+                updated_at,
                 parsed,
             });
         }
     };
+    // An event built from the whole message changes with any of its parts.
+    let message_updated = parts
+        .iter()
+        .map(|part| part.time_updated)
+        .fold(message.time_updated, Option::max);
     if message.data.role == "user" {
         for parsed in reconstruct_session_events(record, std::slice::from_ref(message), parts) {
-            append(format!("message:{}", message.id), false, parsed);
+            append(
+                format!("message:{}", message.id),
+                false,
+                message_updated,
+                parsed,
+            );
         }
         return events;
     }
@@ -84,7 +97,12 @@ pub fn opencode_message_events(
             if parsed.event_type == "error" {
                 part_errors.push(parsed.clone());
             }
-            append(format!("part:{}", part.id), false, parsed);
+            append(
+                format!("part:{}", part.id),
+                false,
+                part.time_updated,
+                parsed,
+            );
         }
     }
     let completed = message
@@ -100,7 +118,12 @@ pub fn opencode_message_events(
             .is_some_and(|finish| !finish.is_empty());
     for parsed in reconstruct_session_events(record, std::slice::from_ref(message), parts) {
         if parsed.event_type == "turn_end" && completed {
-            append(format!("message:{}", message.id), true, parsed);
+            append(
+                format!("message:{}", message.id),
+                true,
+                message_updated,
+                parsed,
+            );
         } else if parsed.event_type == "error" {
             // Remove errors already emitted from retry parts. The remaining error is
             // terminal even when another part sorts after its completion timestamp.
@@ -110,7 +133,12 @@ pub fn opencode_message_events(
             {
                 part_errors.remove(index);
             } else {
-                append(format!("message:{}", message.id), false, parsed);
+                append(
+                    format!("message:{}", message.id),
+                    false,
+                    message_updated,
+                    parsed,
+                );
             }
         }
     }
@@ -252,6 +280,7 @@ impl OpencodeReader {
                 event.source = Some(EventSource {
                     id: parsed.key,
                     revision: Some(fingerprint),
+                    updated_at: parsed.updated_at,
                 });
                 if let Err(error) =
                     handler(cancel, event, Some(reservation.acknowledgement.clone())).await

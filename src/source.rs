@@ -14,6 +14,10 @@ pub struct EventSource {
     /// same `id` and a different revision replaces the earlier one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
+    /// When the harness last changed the record, in Unix milliseconds. Orders revisions
+    /// from different copies of a session. Absent where the harness does not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
