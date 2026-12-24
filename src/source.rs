@@ -40,7 +40,10 @@ pub(crate) fn transcript_record(harness: Harness, bytes: &[u8], offset: u64) -> 
             .and_then(|record| match harness {
                 Harness::ClaudeCode => text(record.uuid).map(|id| format!("uuid:{id}")),
                 Harness::Pi => text(record.id).map(|id| format!("id:{id}")),
-                Harness::Codex => record.ordinal.map(|ordinal| format!("ordinal:{ordinal}")),
+                // Two copies that both continue reuse the same numbers for different records.
+                Harness::Codex => record
+                    .ordinal
+                    .map(|ordinal| format!("ordinal:{ordinal}:{:x}", Sha256::digest(bytes))),
                 Harness::Agy | Harness::Opencode => None,
             });
     native.unwrap_or_else(|| format!("at:{offset}:{:x}", Sha256::digest(bytes)))

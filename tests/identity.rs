@@ -379,3 +379,24 @@ async fn an_edited_opencode_part_keeps_its_identity_and_changes_revision() {
         observers[0][0]
     );
 }
+
+#[tokio::test]
+async fn codex_copies_that_both_continue_keep_their_own_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = fixture(Harness::Codex)[..4].join("\n") + "\n";
+    let mut copies = Vec::new();
+    for text in ["left", "right"] {
+        let path = dir.path().join(text);
+        let own = format!(
+            r#"{{"type":"event_msg","ordinal":4,"timestamp":"2026-01-01T00:00:05Z","payload":{{"type":"item_completed","item":{{"type":"AgentMessage","id":"i9","content":[{{"type":"Text","text":"{text}"}}]}}}}}}"#
+        );
+        fs::write(&path, format!("{shared}{own}\n")).unwrap();
+        let cursor = dir.path().join(format!("{text}.cursor"));
+        copies.push(ids(
+            &observe(Harness::Codex, &path, &cursor, usize::MAX).await
+        ));
+    }
+    let last = copies[0].len() - 1;
+    assert_eq!(copies[0][..last], copies[1][..last]);
+    assert_ne!(copies[0][last], copies[1][last]);
+}
