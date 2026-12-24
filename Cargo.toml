@@ -6,7 +6,7 @@ license = "MIT"
 description = "Acknowledged transcript and lifecycle observation for coding agents"
 
 [dependencies]
-agent-parser = { git = "https://github.com/alexgorbatchev/agent-parser.git", rev = "4bbf4f61b5d3042ade485d788459a510c8adb22f" }
+agent-parser = { git = "https://github.com/alexgorbatchev/agent-parser.git", rev = "c3d6e098c9eb10946ce0de29360b8d23f2070da9" }
 chrono = "0.4"
 dirs = "7"
 notify = "8.2"
