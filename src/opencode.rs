@@ -1,6 +1,7 @@
 //! Read-only transactional database streaming with revision checkpoints.
 use crate::{
     EventSource,
+    archive::StoredEvent,
     checkpoint::CheckpointStore,
     watcher::{Event, Handler},
 };
@@ -144,6 +145,47 @@ pub fn opencode_message_events(
     }
     events
 }
+/// All events of a session in stored order.
+fn session_events(mut snapshot: OpencodeSessionSnapshot) -> impl Iterator<Item = DatabaseEvent> {
+    snapshot
+        .messages
+        .sort_by(|a, b| (a.time_created, &a.id).cmp(&(b.time_created, &b.id)));
+    snapshot
+        .parts
+        .sort_by(|a, b| (a.time_created, &a.id).cmp(&(b.time_created, &b.id)));
+    let mut grouped: BTreeMap<String, Vec<OpencodePart>> = BTreeMap::new();
+    for part in snapshot.parts {
+        grouped
+            .entry(part.message_id.clone())
+            .or_default()
+            .push(part);
+    }
+    let session = snapshot.session;
+    snapshot.messages.into_iter().flat_map(move |message| {
+        let parts = grouped.remove(&message.id).unwrap_or_default();
+        opencode_message_events(&session, &message, &parts)
+    })
+}
+/// The events of a session under the identities that live observation gives them.
+pub(crate) fn opencode_events(
+    snapshot: OpencodeSessionSnapshot,
+) -> Result<Vec<StoredEvent>, agent_parser::Error> {
+    session_events(snapshot)
+        .map(|mut event| {
+            let revision = event
+                .checkpoint_fingerprint()
+                .map_err(agent_parser::Error::Io)?;
+            Ok(StoredEvent {
+                source: Some(EventSource {
+                    id: event.key,
+                    revision: Some(revision),
+                    updated_at: event.updated_at,
+                }),
+                parsed: event.parsed,
+            })
+        })
+        .collect()
+}
 pub struct OpencodeReader {
     path: PathBuf,
     checkpoints: Arc<CheckpointStore>,
@@ -234,60 +276,41 @@ impl OpencodeReader {
         &self,
         cancel: &CancellationToken,
         session: &Event,
-        mut snapshot: OpencodeSessionSnapshot,
+        snapshot: OpencodeSessionSnapshot,
         handler: Option<&Handler>,
     ) -> io::Result<()> {
-        snapshot
-            .messages
-            .sort_by(|a, b| (a.time_created, &a.id).cmp(&(b.time_created, &b.id)));
-        snapshot
-            .parts
-            .sort_by(|a, b| (a.time_created, &a.id).cmp(&(b.time_created, &b.id)));
-        let mut grouped: BTreeMap<&str, Vec<OpencodePart>> = BTreeMap::new();
-        for part in &snapshot.parts {
-            grouped
-                .entry(&part.message_id)
-                .or_default()
-                .push(part.clone());
-        }
-        for message in &snapshot.messages {
-            let parts = grouped
-                .get(message.id.as_str())
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            for mut parsed in opencode_message_events(&snapshot.session, message, parts) {
-                if cancel.is_cancelled() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Interrupted,
-                        "database delivery cancelled",
-                    ));
-                }
-                let fingerprint = parsed.checkpoint_fingerprint()?;
-                let Some(reservation) = self.checkpoints.reserve(
-                    &format!("{}:{}", session.session_id, parsed.key),
-                    &fingerprint,
-                    parsed.immutable,
-                )?
-                else {
-                    continue;
-                };
-                let Some(handler) = handler else {
-                    reservation.acknowledgement.acknowledge()?;
-                    continue;
-                };
-                let mut event = session.clone();
-                event.parsed = parsed.parsed;
-                event.source = Some(EventSource {
-                    id: parsed.key,
-                    revision: Some(fingerprint),
-                    updated_at: parsed.updated_at,
-                });
-                if let Err(error) =
-                    handler(cancel, event, Some(reservation.acknowledgement.clone())).await
-                {
-                    reservation.reject()?;
-                    return Err(error);
-                }
+        for mut parsed in session_events(snapshot) {
+            if cancel.is_cancelled() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "database delivery cancelled",
+                ));
+            }
+            let fingerprint = parsed.checkpoint_fingerprint()?;
+            let Some(reservation) = self.checkpoints.reserve(
+                &format!("{}:{}", session.session_id, parsed.key),
+                &fingerprint,
+                parsed.immutable,
+            )?
+            else {
+                continue;
+            };
+            let Some(handler) = handler else {
+                reservation.acknowledgement.acknowledge()?;
+                continue;
+            };
+            let mut event = session.clone();
+            event.parsed = parsed.parsed;
+            event.source = Some(EventSource {
+                id: parsed.key,
+                revision: Some(fingerprint),
+                updated_at: parsed.updated_at,
+            });
+            if let Err(error) =
+                handler(cancel, event, Some(reservation.acknowledgement.clone())).await
+            {
+                reservation.reject()?;
+                return Err(error);
             }
         }
         Ok(())

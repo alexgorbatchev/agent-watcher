@@ -46,6 +46,17 @@ impl Harness {
         }
     }
 }
+impl From<Harness> for agent_parser::Harness {
+    fn from(harness: Harness) -> Self {
+        match harness {
+            Harness::ClaudeCode => Self::ClaudeCode,
+            Harness::Pi => Self::Pi,
+            Harness::Codex => Self::Codex,
+            Harness::Opencode => Self::Opencode,
+            Harness::Agy => Self::Agy,
+        }
+    }
+}
 impl std::fmt::Display for Harness {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())

@@ -1,6 +1,6 @@
 use agent_parser::{ParsedEvent, parse_opencode_message_data, parse_opencode_part_data};
 use agent_watcher::{
-    Event, EventSource, Handler, Harness,
+    Event, EventSource, Handler, Harness, archive,
     checkpoint::CheckpointStore,
     opencode::OpencodeReader,
     tailer::{CursorStore, DeliveryMode, Tailer, WatcherRegistry},
@@ -399,4 +399,200 @@ async fn codex_copies_that_both_continue_keep_their_own_records() {
     let last = copies[0].len() - 1;
     assert_eq!(copies[0][..last], copies[1][..last]);
     assert_ne!(copies[0][last], copies[1][last]);
+}
+
+const SESSION: &str = "0199c0de-1111-7222-8333-444455556666";
+
+/// Where each harness stores a session, relative to the home directory.
+fn stored_path(harness: Harness) -> String {
+    match harness {
+        Harness::ClaudeCode => format!(".claude/projects/-work/{SESSION}.jsonl"),
+        Harness::Pi => format!(".pi/agent/sessions/--work--/2026_{SESSION}.jsonl"),
+        Harness::Codex => {
+            format!(".codex/sessions/2026/01/01/rollout-2026-01-01T00-00-00-{SESSION}.jsonl")
+        }
+        Harness::Agy => format!(
+            ".gemini/antigravity-cli/brain/{SESSION}/.system_generated/logs/transcript_full.jsonl"
+        ),
+        Harness::Opencode => ".local/share/opencode/opencode.db".into(),
+    }
+}
+fn stored(home: &Path, harness: Harness) -> Vec<agent_parser::SessionSource> {
+    let options = agent_parser::DiscoverOptions {
+        home: home.into(),
+        harnesses: vec![harness.into()],
+    };
+    let found = agent_parser::discover_archive(&options, || false);
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    found.sources
+}
+fn imported(source: &agent_parser::SessionSource) -> Vec<archive::StoredEvent> {
+    let mut events = Vec::new();
+    archive::read(
+        source,
+        i64::MAX,
+        |event| {
+            events.push(event);
+            true
+        },
+        |error| panic!("{error}"),
+    )
+    .unwrap();
+    events
+}
+
+#[tokio::test]
+async fn a_stored_session_has_the_identities_and_events_of_live_observation() {
+    for harness in TRANSCRIPTS {
+        for compressed in [false, true] {
+            if compressed && harness != Harness::Codex {
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let content = fixture(harness).join("\n") + "\n";
+            let live_path = dir.path().join("live");
+            fs::write(&live_path, &content).unwrap();
+            let mut path = dir.path().join(stored_path(harness));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut bytes = content.into_bytes();
+            if compressed {
+                path.as_mut_os_string().push(".zst");
+                bytes = zstd::encode_all(&bytes[..], 0).unwrap();
+            }
+            fs::write(&path, bytes).unwrap();
+            let live = observe(harness, &live_path, &dir.path().join("cursor"), usize::MAX).await;
+            let sources = stored(dir.path(), harness);
+            assert_eq!(sources.len(), 1, "{harness}");
+            let all = imported(&sources[0]);
+            let records: Vec<_> = all.iter().filter(|event| event.source.is_some()).collect();
+            assert_eq!(records.len(), live.len(), "{harness}");
+            for (record, live) in records.iter().zip(&live) {
+                assert_eq!(record.source, live.source, "{harness}");
+                assert_eq!(record.parsed.event_type, live.parsed.event_type);
+                assert_eq!(record.parsed.data, live.parsed.data);
+                assert_eq!(record.parsed.timestamp, live.parsed.timestamp);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stored_opencode_session_has_the_identities_of_live_observation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(stored_path(Harness::Opencode));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(r#"CREATE TABLE session(id TEXT,project_id TEXT,parent_id TEXT,slug TEXT,directory TEXT,title TEXT,version TEXT,agent TEXT,model TEXT,cost REAL,tokens_input INTEGER,tokens_output INTEGER,tokens_reasoning INTEGER,tokens_cache_read INTEGER,tokens_cache_write INTEGER,time_created INTEGER,time_updated INTEGER,time_archived INTEGER,metadata TEXT);
+        CREATE TABLE message(id TEXT,session_id TEXT,time_created INTEGER,time_updated INTEGER,data TEXT);
+        CREATE TABLE part(id TEXT,message_id TEXT,session_id TEXT,time_created INTEGER,time_updated INTEGER,data TEXT);
+        INSERT INTO session VALUES('s',NULL,NULL,NULL,'/work','Title',NULL,NULL,NULL,NULL,0,0,0,0,0,1000,2000,NULL,NULL);
+        INSERT INTO message VALUES('u','s',1100,1100,'{"role":"user"}'),('a','s',1200,1300,'{"role":"assistant","finish":"stop","tokens":{"input":5,"output":1},"time":{"completed":1400}}');
+        INSERT INTO part VALUES('p1','u','s',1100,1100,'{"type":"text","text":"ask"}'),('p2','a','s',1250,1350,'{"type":"text","text":"answer"}');"#).unwrap();
+    drop(db);
+    let (handler, live) = collector();
+    let store = Arc::new(CheckpointStore::open(dir.path().join("revisions")).unwrap());
+    OpencodeReader::new(&path, store)
+        .poll(
+            &CancellationToken::new(),
+            &session(Harness::Opencode),
+            &handler,
+        )
+        .await
+        .unwrap();
+    let live = live.lock().unwrap();
+    let all = imported(&stored(dir.path(), Harness::Opencode)[0]);
+    assert_eq!(all[0].parsed.event_type, "run_started");
+    assert_eq!(all[0].parsed.data.title.as_deref(), Some("Title"));
+    let records: Vec<_> = all[1..].iter().map(|event| event.source.clone()).collect();
+    assert_eq!(records.len(), 3);
+    assert_eq!(
+        records,
+        live.iter()
+            .map(|event| event.source.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn stored_subagents_belong_where_live_observation_puts_them() {
+    let mut source =
+        agent_parser::SessionSource::new(Harness::ClaudeCode.into(), "agent-x", Path::new("x"), 1);
+    assert_eq!(archive::identity(&source), ("agent-x".into(), None));
+    source.subagent = true;
+    source.parent_session_id = "parent".into();
+    assert_eq!(
+        archive::identity(&source),
+        ("parent".into(), Some("agent-x".into()))
+    );
+    source.harness = Harness::Codex.into();
+    assert_eq!(
+        archive::identity(&source),
+        ("agent-x".into(), Some("agent-x".into()))
+    );
+}
+
+#[test]
+fn records_without_a_time_take_the_one_before_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(stored_path(Harness::ClaudeCode));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let user = |uuid: &str, time: &str| {
+        format!(
+            r#"{{"type":"user","uuid":"{uuid}","sessionId":"{SESSION}",{time}"message":{{"role":"user","content":"hi"}}}}"#
+        )
+    };
+    let dated = r#""timestamp":"2026-01-01T00:00:00Z","#;
+    fs::write(
+        &path,
+        [user("1", ""), user("2", dated), user("3", "")].join("\n") + "\n",
+    )
+    .unwrap();
+    let source = &stored(dir.path(), Harness::ClaudeCode)[0];
+    let now = source.modified_at;
+    let times: Vec<_> = {
+        let mut times = Vec::new();
+        archive::read(
+            source,
+            now,
+            |event| {
+                if event.source.is_some() {
+                    times.push(event.parsed.timestamp)
+                }
+                true
+            },
+            |_| (),
+        )
+        .unwrap();
+        times
+    };
+    assert_eq!(
+        times,
+        [source.modified_at, 1_767_225_600_000, 1_767_225_600_000]
+    );
+}
+
+#[test]
+fn discovery_lists_the_newest_session_first() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, seconds) in [("old", 100), ("new", 300), ("middle", 200)] {
+        let path = dir
+            .path()
+            .join(format!(".claude/projects/-work/{name}.jsonl"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = fs::File::create(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    }
+    let options = agent_parser::DiscoverOptions {
+        home: dir.path().into(),
+        harnesses: vec![agent_parser::Harness::ClaudeCode],
+    };
+    let mut names: Vec<_> = archive::discover(&options, || false)
+        .sources
+        .into_iter()
+        .filter(|source| source.path.starts_with(dir.path()))
+        .map(|source| source.session_id)
+        .collect();
+    names.truncate(3);
+    assert_eq!(names, ["new", "middle", "old"]);
 }

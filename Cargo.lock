@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-parser"
 version = "0.1.0"
-source = "git+https://github.com/alexgorbatchev/agent-parser.git?rev=c3d6e098c9eb10946ce0de29360b8d23f2070da9#c3d6e098c9eb10946ce0de29360b8d23f2070da9"
+source = "git+https://github.com/alexgorbatchev/agent-parser.git?rev=4f96e9c5316e5c8b17610f5bdc48ffb937c9a48c#4f96e9c5316e5c8b17610f5bdc48ffb937c9a48c"
 dependencies = [
  "base64",
  "chrono",
@@ -44,6 +44,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "zstd",
 ]
 
 [[package]]

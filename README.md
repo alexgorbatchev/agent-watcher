@@ -110,6 +110,7 @@ The data directory is `$XDG_DATA_HOME` or `~/.local/share`. The ai-registry path
 | `Snapshotter::new(Config)` | Reuse discovery caches across live snapshots. |
 | `Event` | Flatten `agent-parser` activity fields into serialized events with harness and session identity. |
 | `EventSource` | Identify the native record behind an event, for deduplicating replays and copies. |
+| `archive::{discover, read, identity}` | Read stored sessions of every harness the parser supports, with the identities live observation gives them. |
 | `Acknowledgement::acknowledge()` | Confirm delivery; cloned callbacks share checkpoint state. |
 | `scanner` | Access native process snapshots, harness discovery, timestamp extraction, and persisted session tracking. |
 | `tailer` | Access byte cursors, filesystem subscriptions, and explicit or automatic line acknowledgement. |

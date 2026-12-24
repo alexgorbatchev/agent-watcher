@@ -6,7 +6,7 @@ license = "MIT"
 description = "Acknowledged transcript and lifecycle observation for coding agents"
 
 [dependencies]
-agent-parser = { git = "https://github.com/alexgorbatchev/agent-parser.git", rev = "c3d6e098c9eb10946ce0de29360b8d23f2070da9" }
+agent-parser = { git = "https://github.com/alexgorbatchev/agent-parser.git", rev = "4f96e9c5316e5c8b17610f5bdc48ffb937c9a48c" }
 chrono = "0.4"
 dirs = "7"
 notify = "8.2"
@@ -23,3 +23,6 @@ tracing = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+zstd = "0.13"

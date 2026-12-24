@@ -2,12 +2,12 @@
 use crate::{
     Acknowledgement, EventSource,
     delivery::DeliveryQueue,
-    source::transcript_record,
+    source::SourceCounter,
     tailer::Line,
     watcher::{Event, Handler, Harness},
 };
-use agent_parser::{AgyParser, ClaudeCodeParser, CodexParser, ParsedEvent};
-use std::{collections::HashMap, io, sync::Arc};
+use agent_parser::{AgyParser, ClaudeCodeParser, CodexParser, ParsedEvent, transcript_record_id};
+use std::{io, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 struct Batch {
@@ -93,8 +93,9 @@ impl TranscriptReader {
             let mut events = Vec::new();
             match parsed {
                 Ok(parsed) if !parsed.is_empty() => {
-                    let record = transcript_record(self.session.harness, &line.bytes, line.offset);
-                    let mut kinds: HashMap<String, usize> = HashMap::new();
+                    let record =
+                        transcript_record_id(self.session.harness.into(), &line.bytes, line.offset);
+                    let mut counter = SourceCounter::default();
                     for mut parsed in parsed
                         .into_iter()
                         .filter(|event| event.event_type != "run_started")
@@ -103,13 +104,11 @@ impl TranscriptReader {
                             parsed.cwd.clone_from(&self.session.parsed.cwd);
                         }
                         let mut event = self.session.clone();
-                        let index = kinds.entry(parsed.event_type.clone()).or_default();
                         event.source = Some(EventSource {
-                            id: format!("{record}:{}:{index}", parsed.event_type),
+                            id: counter.next(&record, &parsed.event_type),
                             revision: None,
                             updated_at: None,
                         });
-                        *index += 1;
                         event.parsed = parsed;
                         events.push(event);
                     }

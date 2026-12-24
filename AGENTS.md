@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 13:35
-last_modified: 2026-12-23 14:54
+last_modified: 2026-12-23 18:59
 status: current
 ---
 
@@ -25,6 +25,7 @@ Reusable Rust session discovery, lifecycle observation, and acknowledged transcr
 - An acknowledgement on the last event from a transcript line confirms the entire line. Commit only a contiguous acknowledged prefix, binding each callback to its file generation.
 - Replacement and truncation begin a new generation. Load persisted byte offsets only at initial attachment; never resurrect a previous generation's cursor during an in-memory reset.
 - Keep event source identities independent of machine, path, process, and read time. Rebuild parser state from the start of a transcript before delivering from a saved offset, or resumed events differ from uninterrupted ones.
+- Name records with `transcript_record_id` and `SourceCounter` in both live observation and archive reading. A session seen both ways must have the same identities, or consumers store it twice.
 - Keep separate OpenCode revision checkpoints. Preserve checkpoint identities when renaming delivered events. Emit completion usage only after a completion marker, once per acknowledged assistant message across restarts. Drain final database activity before lifecycle exit.
 - Preserve existing transcripts with matching device and inode regardless of checkpoint age. Prune deleted/replaced files; apply age retention to inaccessible files.
 - Use native structured tracing. Return initialization failures, report runtime failures, and preserve retriable progress. Report corrupt state rather than silently replacing it.
