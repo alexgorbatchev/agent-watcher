@@ -210,7 +210,7 @@ impl Tailer {
         let prefix = if metadata.len() >= 512 {
             let mut buf = [0; 512];
             match file.read_exact(&mut buf).await {
-                Ok(_) => format!("{:x}", Sha256::digest(buf)),
+                Ok(_) => base16ct::lower::encode_string(&Sha256::digest(buf)),
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => String::new(),
                 Err(e) => return Err(e),
             }

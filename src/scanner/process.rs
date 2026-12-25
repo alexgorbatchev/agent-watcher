@@ -99,7 +99,7 @@ impl ProcessSnapshot {
         } else {
             None
         };
-        let mut system = System::new();
+        let mut system = System::new().map_err(io::Error::other)?;
         system.refresh_processes_specifics(
             selected_pids
                 .as_deref()
@@ -352,7 +352,7 @@ fn live_pids() -> io::Result<Vec<i32>> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn live_pids() -> io::Result<Vec<i32>> {
-    let mut system = System::new();
+    let mut system = System::new().map_err(io::Error::other)?;
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,

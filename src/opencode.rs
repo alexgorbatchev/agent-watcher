@@ -46,7 +46,7 @@ impl DatabaseEvent {
         if let Some(event_type) = event_type {
             self.parsed.event_type = event_type;
         }
-        Ok(format!("{:x}", Sha256::digest(encoded?)))
+        Ok(base16ct::lower::encode_string(&Sha256::digest(encoded?)))
     }
 }
 

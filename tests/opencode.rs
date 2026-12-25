@@ -148,7 +148,9 @@ async fn renamed_opencode_events_preserve_acknowledged_checkpoints() {
                 other => panic!("unexpected event {other}"),
             };
             legacy.event_type = kind.into();
-            let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&legacy).unwrap()));
+            let hash = base16ct::lower::encode_string(&Sha256::digest(
+                serde_json::to_vec(&legacy).unwrap(),
+            ));
             store
                 .reserve(key, &hash, false)
                 .unwrap()

@@ -210,7 +210,7 @@ pub fn prefix_hash(reader: &mut (impl Read + Seek), size: u64) -> io::Result<Str
     reader.seek(SeekFrom::Start(0))?;
     let mut prefix = [0; 512];
     match reader.read_exact(&mut prefix) {
-        Ok(()) => Ok(format!("{:x}", Sha256::digest(prefix))),
+        Ok(()) => Ok(base16ct::lower::encode_string(&Sha256::digest(prefix))),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(String::new()),
         Err(e) => Err(e),
     }
